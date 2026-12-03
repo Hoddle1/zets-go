@@ -1,11 +1,24 @@
 <!doctype html><meta charset="utf-8"><title>Тестовый кабинет</title>
+<style>
+.c-main-menu > .v-menubar-menuitem { display: inline-block; padding: 4px 10px }
+.v-menubar-popup { position: absolute; z-index: 1; background: white }
+</style>
 <form id="loginForm"><input id="username"><input id="password" type="password"><button id="loginBtn">Войти</button><span id="errorPassword"></span></form>
-<div class="v-menubar" hidden><button class="v-menubar-menuitem" onclick="popup.hidden=false"><span class="v-menubar-menuitem-caption">Реестры</span></button></div>
+<div tabindex="0" class="v-menubar v-widget c-main-menu v-menubar-c-main-menu v-has-width" style="width:100%" hidden>
+  <span class="v-menubar-menuitem"><span class="v-menubar-menuitem-caption">Реестры</span><span class="v-menubar-submenu-indicator"><span class="v-menubar-submenu-indicator-icon"><span class="text">►</span></span></span></span>
+  <span class="v-menubar-menuitem"><span class="v-menubar-menuitem-caption">Отзывы</span></span>
+  <span class="v-menubar-menuitem"><span class="v-menubar-menuitem-caption">Отчёты</span></span>
+  <span class="v-menubar-menuitem v-menubar-menuitem-more-item">►</span>
+</div>
 <div class="v-menubar-popup" id="popup" hidden></div>
 <div class="conditions-grid"><div class="v-gridlayout-slot"><span class="v-label">Номер заявки</span></div><div><input class="v-textfield"></div></div>
 <button class="filter-search-button" onclick="rpc()">Поиск</button><main></main><aside></aside>
 <script>
 const app='Циклы ПК: заявки', results=app+' и результаты обучения';
+document.querySelector('.c-main-menu').onmousedown = event => {
+    const caption = event.target.closest('.v-menubar-menuitem')?.querySelector('.v-menubar-menuitem-caption');
+    if (event.isTrusted && caption?.textContent === 'Реестры') popup.hidden = false;
+};
 document.querySelector('#loginForm').onsubmit = event => {
     event.preventDefault();
     if (username.value !== 'operator' || password.value !== 'test') {

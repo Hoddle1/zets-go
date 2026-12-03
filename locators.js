@@ -8,8 +8,16 @@ function only(elements) {
     return elements[0] || null;
 }
 function menu(popup, caption) {
-    const selector = popup ? '.v-menubar-popup .v-menubar-menuitem' : '.v-menubar > .v-menubar-menuitem';
+    const selector = popup ? '.v-menubar-popup .v-menubar-menuitem' : '.c-main-menu.v-menubar > .v-menubar-menuitem';
     return only(all(document, selector).filter(el => visible(el) && text(el.querySelector('.v-menubar-menuitem-caption')) === caption));
+}
+function menuPoint(popup, caption) {
+    const item = menu(popup, caption);
+    if (!item || item.matches('.v-menubar-menuitem-disabled, [aria-disabled="true"]')) return null;
+    const label = item.querySelector('.v-menubar-menuitem-caption');
+    const rect = label.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    return item.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
 }
 function button(root, caption) {
     return only(all(root, '.v-button:not(.v-disabled):not([aria-disabled="true"])')

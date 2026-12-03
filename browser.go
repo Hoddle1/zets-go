@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/go-rod/rod/lib/utils"
 )
 
 //go:embed locators.js
@@ -134,16 +137,77 @@ func (p *portal) login(address string, s settings) {
 	}
 }
 
+// Use viewport CSS coordinates for Vaadin's delegated menu events.
+func (p *portal) clickMenu(popup bool, caption string) {
+	page := p.page.Timeout(p.timeout)
+	defer page.CancelTimeout()
+	p.action = fmt.Sprintf("Нажатие пункта меню «%s»", caption)
+	var point proto.Point
+	err := utils.Retry(page.GetContext(), rod.DefaultSleeper(), func() (bool, error) {
+		value, err := page.Eval(script("menuPoint(a,b)"), popup, caption)
+		if err != nil {
+			return false, err
+		}
+		if value.Value.Nil() {
+			return false, nil
+		}
+		point = proto.Point{X: value.Value.Get("x").Num(), Y: value.Value.Get("y").Num()}
+		if err := page.Mouse.MoveTo(point); err != nil {
+			return false, err
+		}
+		// Moving the pointer may relayout a Vaadin menu. Check the target again.
+		hit, err := page.Eval(script("menu(a,b)?.contains(document.elementFromPoint(c,d)) === true"), popup, caption, point.X, point.Y)
+		if err != nil {
+			return false, err
+		}
+		return hit.Value.Bool(), nil
+	})
+	if err != nil {
+		panic(fmt.Errorf("не удалось навести указатель на «%s»: %w", caption, err))
+	}
+	if err := page.Mouse.Click(proto.InputMouseButtonLeft, 1); err != nil {
+		panic(err)
+	}
+}
+
+func (p *portal) openRegistry(registry string) {
+	const submenu = "menu(true,a)"
+	if !p.page.MustEval(script("Boolean(menu(true,a))"), registry).Bool() {
+		p.idle()
+		log.Print("Раскрываю меню «Реестры».")
+		p.clickMenu(false, "Реестры")
+		p.retryMenuClick("Boolean("+submenu+")", registry, false, "Реестры")
+	}
+	log.Printf("Выбираю «%s».", registry)
+	p.clickMenu(true, registry)
+	p.retryMenuClick("!"+submenu, registry, true, registry)
+	p.idle()
+}
+
+// A redraw can discard pointer input. Retry navigation once, only if the
+// expected transition is still missing after Vaadin has settled.
+func (p *portal) retryMenuClick(expected, registry string, popup bool, caption string) {
+	first := p.page.Timeout(min(2*time.Second, p.timeout))
+	err := first.Wait(rod.Eval(script(expected), registry))
+	first.CancelTimeout()
+	if err == nil {
+		return
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		panic(err)
+	}
+	p.idle()
+	if !p.page.MustEval(script(expected), registry).Bool() {
+		log.Printf("Меню ещё не переключилось. Повторяю нажатие «%s».", caption)
+		p.clickMenu(popup, caption)
+	}
+	p.wait(expected, registry)
+}
 func (p *portal) openCycle(c cycle, registry, action string) {
 	if len(c.Numbers) == 0 {
 		panic(fmt.Errorf("у цикла %s нет номеров заявок", c.ID))
 	}
-	if !p.page.MustEval(script("Boolean(menu(true,a))"), registry).Bool() {
-		p.click(registries)
-	}
-	p.click("menu(true,a)", registry)
-	p.wait("!menu(true,a)", registry)
-	p.idle()
+	p.openRegistry(registry)
 	p.search(c.Numbers[0])
 	p.click("cycleCell(a,b,c)", c.From, c.To, c.ID)
 	p.click("button(panel('Номер программы'),a)", action)

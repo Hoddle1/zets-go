@@ -55,11 +55,14 @@ func TestPortalCycle(t *testing.T) {
 	}
 	defer l.Cleanup()
 	defer l.Kill()
-	browser := rod.New().ControlURL(endpoint).MustConnect()
+	browser := rod.New().NoDefaultDevice().ControlURL(endpoint).MustConnect()
 	defer browser.MustClose()
 	p := portal{page: browser.MustPage(), timeout: 5 * time.Second, counts: map[string]int{}}
 	err = rod.Try(func() {
 		p.login(server.URL, cfg)
+		// Simulate the first pointer event being lost while the menu redraws.
+		p.page.MustEval(`() => document.querySelector('.c-main-menu').addEventListener(
+			'mousedown', event => event.stopImmediatePropagation(), {capture:true, once:true})`)
 		p.process(cycles[0], a)
 		p.process(cycles[0], a)
 	})
