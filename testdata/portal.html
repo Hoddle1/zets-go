@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><title>Тестовый кабинет</title>
+<form id="loginForm"><input id="username"><input id="password" type="password"><button id="loginBtn">Войти</button><span id="errorPassword"></span></form>
+<div class="v-menubar" hidden><button class="v-menubar-menuitem" onclick="popup.hidden=false"><span class="v-menubar-menuitem-caption">Реестры</span></button></div>
+<div class="v-menubar-popup" id="popup" hidden></div>
+<div class="conditions-grid"><div class="v-gridlayout-slot"><span class="v-label">Номер заявки</span></div><div><input class="v-textfield"></div></div>
+<button class="filter-search-button" onclick="rpc()">Поиск</button><main></main><aside></aside>
+<script>
+const app='Циклы ПК: заявки', results=app+' и результаты обучения';
+document.querySelector('#loginForm').onsubmit = event => {
+    event.preventDefault();
+    if (username.value !== 'operator' || password.value !== 'test') {
+        errorPassword.textContent = 'Ошибка входа';
+        return;
+    }
+    event.target.hidden = true;
+    document.querySelector('.v-menubar').hidden = false;
+};
+let registry,detail,active=false,confirmed=false,marked=false;
+let confirmationNumber='42';
+const saved={};
+window.vaadin={clients:{test:{isActive:()=>active}}};
+async function rpc(action){
+    active=true;
+    await fetch('/UIDL',{method:'POST',body:JSON.stringify({rpc:[['1','com.vaadin.shared.ui.button.ButtonServerRpc','click']]})});
+    action?.();
+    active=false;
+}
+const main=document.querySelector('main'), modal=document.querySelector('aside');
+function button(caption,fn,root=main){
+    const el=document.createElement('button'); el.className='v-button';
+    el.innerHTML='<span class="v-button-caption">'+caption+'</span>';el.onclick=fn;root.append(el);
+}
+for(const name of [app,results]){
+    const el=document.createElement('button');el.className='v-menubar-menuitem';
+    el.innerHTML='<span class="v-menubar-menuitem-caption">'+name+'</span>';
+    el.onclick=()=>{popup.hidden=true;registry=name;detail=false;draw()};popup.append(el);
+}
+function ask(title,markup,fn){
+    modal.innerHTML='<div role="dialog" aria-label="'+title+'"><div class="v-label">'+markup+'</div></div>';
+    button('Да',()=>rpc(()=>{modal.replaceChildren();fn();draw()}),modal.firstChild);
+}
+function draw(){
+    const headers=!detail?['Номер программы']:registry===app?['Номер заявки','Статус заявки']:
+        ['Номер заявки','Статус','Результат подтверждён','Результат обучения','Посещаемость, %','Тестирование, %','Тестирование, оценка'];
+    const status=confirmed?'Подтверждена образовательной организацией':'Сформирована специалистом';
+    const values=!detail?['01.12.2026 03.12.2026 <span class="v-table-cell-wrapper">N1</span>']:
+        registry===app?['42',status]:['42',status,marked?'Да':'Нет',
+        '<input class="v-filterselect-input" value="'+(saved.result||'')+'"><button class="v-filterselect-button" onclick="showOptions()">Выбор</button>',
+        ...[4,5,6].map(i=>'<input class="v-textfield" value="'+(saved[i]||'')+'">')];
+    main.innerHTML='<div class="c-table-composition"><div class="v-table">'+headers.map(h=>'<span class="v-table-caption-container">'+h+'</span>').join('')+
+        '<table class="v-table-body"><tr class="v-table-row">'+values.map((v,i)=>'<td class="v-table-cell-content '+(i===2 && marked?'boolean-cell-true':'')+'">'+v+'</td>').join('')+'</tr></table></div></div>';
+    const panel=main.firstChild;
+    panel.querySelector('tr').onclick=e=>e.currentTarget.classList.add('v-selected');
+    if(!detail) button(registry===app?'Просмотр заявок на циклы':'Внести результаты',()=>{detail=true;draw()},panel);
+    else{
+        button(registry,()=>{detail=false;draw()});
+        if(registry===app) button('Подтвердить заявки',()=>ask('Соглашение на подтверждение заявок','<b>ВНИМАНИЕ!</b><b>1</b><b>'+confirmationNumber+'</b>',()=>confirmed=true),panel);
+        else{
+            button('Сохранить',()=>rpc(()=>{
+                saved.result=panel.querySelector('.v-filterselect-input').value;
+                panel.querySelectorAll('input.v-textfield').forEach((el,i)=>saved[i+4]=el.value);
+                draw();
+            }),panel);
+            button('Подтвердить внесение результатов',()=>ask('Подтверждение внесения результатов','Вы действительно хотите подтвердить внесение результатов?',()=>marked=true),panel);
+        }
+    }
+}
+function showOptions(){
+    modal.innerHTML='<div class="v-filterselect-suggestpopup"><button class="gwt-MenuItem">Успешно завершён</button></div>';
+    modal.querySelector('button').onclick=()=>{main.querySelector('.v-filterselect-input').value='Успешно завершён';modal.replaceChildren()};
+}
+</script>

@@ -1,0 +1,65 @@
+// Helpers used inside Rod evaluations. Resolve the current Vaadin nodes on every lookup.
+const all = (root, selector) => Array.from(root?.querySelectorAll(selector) || []);
+const visible = el => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+const text = el => norm(el?.textContent);
+function only(elements) {
+    if (elements.length > 1) throw Error('Найдено несколько подходящих элементов');
+    return elements[0] || null;
+}
+function menu(popup, caption) {
+    const selector = popup ? '.v-menubar-popup .v-menubar-menuitem' : '.v-menubar > .v-menubar-menuitem';
+    return only(all(document, selector).filter(el => visible(el) && text(el.querySelector('.v-menubar-menuitem-caption')) === caption));
+}
+function button(root, caption) {
+    return only(all(root, '.v-button:not(.v-disabled):not([aria-disabled="true"])')
+        .filter(el => visible(el) && text(el.querySelector('.v-button-caption')) === caption));
+}
+function numberField() {
+    const slot = only(all(document, '.conditions-grid > .v-gridlayout-slot')
+        .filter(el => visible(el) && all(el, '.v-label').some(label => text(label) === 'Номер заявки')));
+    return slot?.nextElementSibling?.querySelector('input.v-textfield');
+}
+const headers = table => all(table, '.v-table-caption-container').map(text);
+function table(header) {
+    return only(all(document, '.v-table').filter(el => visible(el) && headers(el).includes(header)));
+}
+const panel = header => table(header)?.closest('.c-table-composition');
+const rows = table => all(table, '.v-table-body tr.v-table-row, .v-table-body tr.v-table-row-odd');
+function cycleCell(from, to, id) {
+    const list = rows(table('Номер программы'));
+    if (list.length !== 1) return null;
+    const row = list[0];
+    const expected = norm([from, to, id].join(' '));
+    if (!(' ' + norm(row.innerText) + ' ').includes(' ' + expected + ' ')) return null;
+    return only(all(row, '.v-table-cell-wrapper').filter(el => text(el) === id));
+}
+function cell(header, number, name, selected = false) {
+    const grid = table(header);
+    const list = rows(grid);
+    if (list.length !== 1) return null;
+    const row = list[0];
+    if (selected && (all(grid, '.v-table-body tr.v-selected').length !== 1 || !row.classList.contains('v-selected'))) return null;
+    const names = headers(grid);
+    const cells = all(row, 'td.v-table-cell-content');
+    if (text(cells[names.indexOf('Номер заявки')]) !== number) return null;
+    return cells[names.indexOf(name)];
+}
+function dialog(title) {
+    return only(all(document, '[role="dialog"]').filter(el => {
+        if (!visible(el)) return false;
+        const refs = norm(el.getAttribute('aria-labelledby'));
+        const name = refs ? refs.split(' ').map(id => text(document.getElementById(id))).join(' ') :
+            el.getAttribute('aria-label') || text(el.querySelector('.v-window-header'));
+        return norm(name) === title;
+    }));
+}
+function loginError() {
+    if (!visible(document.querySelector('#loginForm'))) return '';
+    return all(document,'#errorUsername,#errorPassword,#toastContainer').filter(visible).map(text).find(Boolean) || '';
+}
+const successful = value => /^Успешно заверш[её]н$/iu.test(value);
+const idle = () => {
+    const clients = Object.values(window.vaadin?.clients || {});
+    return clients.length > 0 && clients.every(client => typeof client.isActive === 'function' && !client.isActive());
+};

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Реестр заявок</title><style>/* REGISTRY_CSS */</style></head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5"/><path d="M5 9a7.5 7.5 0 0 1 12.5-4L20 8M4 16l2.5 3A7.5 7.5 0 0 0 19 15"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+ <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></symbol>
+ <symbol id="i-close" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+ <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+ <symbol id="i-play" viewBox="0 0 24 24"><path d="m7.5 4.5 12 7.5-12 7.5z"/></symbol>
+</svg>
+<header><div class="heading"><h1>Реестр заявок</h1>
+ <div class="metrics"><span>Заявок: <b id="total">—</b></span><span>Записей API: <b id="records">—</b></span>
+ <span><svg aria-hidden="true"><use href="#i-clock"/></svg>Обновлено в <b id="updated">—</b></span></div></div>
+ <div class="headerActions"><button id="updates" aria-haspopup="dialog">Проверить обновления</button>
+ <button id="refresh" disabled><svg aria-hidden="true"><use href="#i-refresh"/></svg>Обновить список</button></div>
+</header>
+<dialog id="updateDialog" aria-labelledby="updateTitle">
+ <h2 id="updateTitle">Обновления Zets</h2>
+ <p>Установлена версия <strong id="installed">—</strong></p>
+ <p id="updateResult" role="status"></p>
+ <div class="updateActions"><button id="closeUpdate" autofocus>Закрыть</button><button id="release" hidden></button></div>
+</dialog>
+<nav role="tablist" aria-label="Разделы реестра">
+ <button role="tab" id="applicationsTab" aria-selected="true" aria-controls="applications">Заявки <span id="tabCount">—</span></button>
+ <button role="tab" id="journalTab" aria-selected="false" aria-controls="journal" tabindex="-1">Журнал</button>
+</nav>
+<main>
+<section role="tabpanel" id="applications" aria-labelledby="applicationsTab">
+ <div class="toolbar">
+  <div class="field"><label for="query">Поиск по номеру</label><div class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="query" placeholder="Номер заявки или цикла" autocomplete="off" spellcheck="false"><button id="clear" aria-label="Очистить поиск" title="Очистить поиск" hidden><svg aria-hidden="true"><use href="#i-close"/></svg></button></div></div>
+  <div class="field"><label for="direction">Направление</label><div class="select"><select id="direction"><option value="">Все направления</option><option>НМД</option><option>СПО</option><option>ВО</option><option value="—">Не определено</option></select><svg aria-hidden="true"><use href="#i-down"/></svg></div></div>
+  <button id="reset" disabled>Сбросить</button><span id="matches" aria-live="polite"></span>
+ </div>
+ <div class="frame"><div class="scroll" id="scroller" tabindex="0" role="region" aria-label="Таблица заявок. Стрелки вверх и вниз выбирают строку.">
+ <table><colgroup><col class="applicationCol"><col class="cycleCol"><col><col><col></colgroup>
+ <thead><tr><th>Номер заявки</th><th>Номер цикла</th><th>Направление</th><th>Дата начала</th><th>Дата окончания</th></tr></thead>
+ <tbody id="rows"></tbody></table><p id="empty" hidden></p>
+ </div></div>
+</section>
+<section role="tabpanel" id="journal" aria-labelledby="journalTab" hidden>
+ <div class="logframe" tabindex="0" aria-label="Журнал работы"><pre id="log"></pre></div>
+</section>
+</main>
+<footer><div role="status" id="status" data-phase="loading"><i></i><span id="message">Загружаю заявки из API…</span></div>
+ <button id="start" disabled><svg aria-hidden="true"><use href="#i-play"/></svg><span>Обработать весь список</span></button>
+</footer>
+<script>/* REGISTRY_JS */</script></body></html>
