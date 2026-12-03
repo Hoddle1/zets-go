@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,8 @@ type settings struct {
 	TimeoutMS  int64  `json:"timeout_ms"`
 }
 
+var embeddedSettings []byte
+
 func loadSettings() (settings, string, error) {
 	cfg := settings{TimeoutMS: 300000, AppsURL: "https://univerprof.com/ru/api/tasks/getAppsForZets/", ResultsURL: "https://univerprof.com/ru/api/application/put_zets/"}
 	exe, err := os.Executable()
@@ -31,9 +34,20 @@ func loadSettings() (settings, string, error) {
 	}
 	dir := filepath.Dir(exe)
 	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
-	if os.IsNotExist(err) {
-		dir = "."
+	fromBundle := os.IsNotExist(err) && len(embeddedSettings) > 0
+	if fromBundle {
+		data, err = embeddedSettings, nil
+	} else if os.IsNotExist(err) {
+		// Keep the project working directory fallback for go run and GoLand.
 		data, err = os.ReadFile("settings.json")
+		if err == nil {
+			dir = "."
+		} else if os.IsNotExist(err) {
+			data, err = savedSettings()
+			if os.IsNotExist(err) {
+				err = fmt.Errorf("настройки ещё не заданы. Запустите персональную сборку Zets или поместите settings.json рядом с программой")
+			}
+		}
 	}
 	if err != nil {
 		return cfg, dir, err
@@ -41,6 +55,11 @@ func loadSettings() (settings, string, error) {
 	err = json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &cfg)
 	if err == nil && cfg.timeout() <= 0 {
 		err = fmt.Errorf("timeout_ms должен быть положительным")
+	}
+	if err == nil && fromBundle {
+		if saveErr := rememberSettings(data); saveErr != nil {
+			log.Printf("Встроенные настройки загружены. Не удалось сохранить их для будущих обновлений: %v", saveErr)
+		}
 	}
 	return cfg, dir, err
 }

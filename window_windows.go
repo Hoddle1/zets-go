@@ -170,13 +170,20 @@ func (w *inboxWindow) process() {
 }
 
 func runWindow() error {
+	appIcon, err := walk.NewIconFromResourceId(1)
+	if err != nil {
+		return fmt.Errorf("загрузка иконки: %w", err)
+	}
+	defer appIcon.Dispose()
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	w := &inboxWindow{view: edge.NewChromium()}
 	var host *walk.Composite
 	form := ui.MainWindow{
-		AssignTo: &w.window, Title: "Zets — реестр заявок", Size: ui.Size{Width: 1080, Height: 720}, MinSize: ui.Size{Width: 740, Height: 460},
+		AssignTo: &w.window, Title: "Зеты — реестр заявок", Size: ui.Size{Width: 1080, Height: 720}, MinSize: ui.Size{Width: 740, Height: 460},
 		Layout: ui.VBox{MarginsZero: true, SpacingZero: true}, Children: []ui.Widget{ui.Composite{AssignTo: &host, Layout: ui.VBox{MarginsZero: true}}},
+		Icon: appIcon,
 	}
 	if err := form.Create(); err != nil {
 		return err
