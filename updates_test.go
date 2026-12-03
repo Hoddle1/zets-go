@@ -13,8 +13,8 @@ func TestLatestUpdate(t *testing.T) {
 		status, list             int
 		asset                    bool
 	}{
-		{"new executable", "v1.10.0", "available", "Скачать zets.exe", 200, 200, true},
-		{"new without executable", "1.10.0", "available", "Открыть релиз", 200, 200, false},
+		{"new executable", "v1.10.0", "available", "Обновить и перезапустить", 200, 200, true},
+		{"new without executable", "1.10.0", "unavailable", "", 200, 200, false},
 		{"current", "v1.9.0", "current", "", 200, 200, false},
 		{"older", "v1.8.9", "current", "", 200, 200, false},
 		{"empty", "", "empty", "", 404, 200, false},
@@ -32,7 +32,7 @@ func TestLatestUpdate(t *testing.T) {
 				w.WriteHeader(tc.status)
 				assets := "[]"
 				if tc.asset {
-					assets = `[{"name":"zets.exe"}]`
+					assets = `[{"name":"zets.exe","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size":100}]`
 				}
 				fmt.Fprintf(w, `{"tag_name":%q,"assets":%s}`, tc.tag, assets)
 			}))

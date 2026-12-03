@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"context"
 	"github.com/lxn/walk"
 	ui "github.com/lxn/walk/declarative"
 	"github.com/wailsapp/go-webview2/pkg/edge"
-	"golang.org/x/sys/windows"
 )
 
 //go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest zets.manifest -arch amd64 -o manifest_windows_amd64.syso
@@ -64,17 +64,20 @@ func (s *registryState) display(cycles []cycle) {
 }
 
 type inboxWindow struct {
-	window  *walk.MainWindow
-	view    *edge.Chromium
-	state   registryState
-	update  updateInfo
-	journal []string
-	groups  map[string][]cycle
-	api     api
-	dir     string
-	started bool
-	mu      sync.Mutex
-	closed  bool
+	window             *walk.MainWindow
+	view               *edge.Chromium
+	state              registryState
+	update             updateInfo
+	installing         bool
+	cancelUpdate       context.CancelFunc
+	closeAfterDownload bool
+	journal            []string
+	groups             map[string][]cycle
+	api                api
+	dir                string
+	started            bool
+	mu                 sync.Mutex
+	closed             bool
 }
 
 func (w *inboxWindow) emit(method string, value any) {
@@ -102,7 +105,7 @@ func (w *inboxWindow) post(fn func()) {
 }
 
 func (w *inboxWindow) load() {
-	if w.state.Phase == "loading" || w.state.Phase == "processing" {
+	if w.installing || w.state.Phase == "loading" || w.state.Phase == "processing" {
 		return
 	}
 	w.groups = nil
@@ -143,7 +146,7 @@ func (w *inboxWindow) load() {
 }
 
 func (w *inboxWindow) process() {
-	if !w.state.CanProcess || len(w.groups) == 0 {
+	if !w.state.CanProcess || len(w.groups) == 0 || w.installing {
 		return
 	}
 	w.state.CanProcess = false
@@ -207,16 +210,8 @@ func runWindow() error {
 			w.checkUpdates()
 		case "checkUpdates":
 			w.checkUpdates()
-		case "openRelease":
-			if w.update.link != "" && w.update.Phase == "available" {
-				target, err := windows.UTF16PtrFromString(w.update.link)
-				if err == nil {
-					err = windows.ShellExecute(windows.Handle(w.window.Handle()), nil, target, nil, nil, windows.SW_SHOWNORMAL)
-				}
-				if err != nil {
-					walk.MsgBox(w.window, "Обновления Zets", "Не удалось открыть ссылку: "+err.Error(), walk.MsgBoxIconError)
-				}
-			}
+		case "installUpdate":
+			w.installUpdate()
 		case "refresh":
 			w.load()
 		case "process":
@@ -236,6 +231,12 @@ func runWindow() error {
 	host.SizeChanged().Attach(w.view.Resize)
 	w.view.Resize()
 	w.window.Closing().Attach(func(cancel *bool, _ walk.CloseReason) {
+		if w.cancelUpdate != nil {
+			*cancel = true
+			w.closeAfterDownload = true
+			w.cancelUpdate()
+			return
+		}
 		if w.state.Phase == "processing" && walk.MsgBox(w.window, "Закрыть Zets?", "Обработка ещё идёт. Завершить программу?", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
 			*cancel = true
 			return

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 )
 
 // Set by the release build with -ldflags "-X main.appVersion=vX.Y.Z".
-var appVersion = "v1.0.0"
+var appVersion = "v1.0.3"
 
 const (
 	releasesAPI  = "https://api.github.com/repos/Hoddle1/zets-go/releases"
@@ -22,7 +23,9 @@ const (
 
 type updateInfo struct {
 	Current, Latest, Phase, Message, Action string
-	link                                    string // Only the native application chooses what URL to open.
+	Percent                                 int
+	link, digest                            string
+	size                                    int64
 }
 
 func getRelease(client *http.Client, address string) (*http.Response, error) {
@@ -61,7 +64,9 @@ func latestUpdate(client *http.Client, endpoint, current string) (updateInfo, er
 	var release struct {
 		Tag    string `json:"tag_name"`
 		Assets []struct {
-			Name string `json:"name"`
+			Name   string `json:"name"`
+			Digest string `json:"digest"`
+			Size   int64  `json:"size"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&release); err != nil {
@@ -78,18 +83,25 @@ func latestUpdate(client *http.Client, endpoint, current string) (updateInfo, er
 	}
 	info.Phase, info.Message = "available", "Доступна новая версия "+version+"."
 	tag := url.PathEscape(release.Tag)
-	info.Action, info.link = "Открыть релиз", releasesPage+"/tag/"+tag
 	for _, asset := range release.Assets {
 		if strings.EqualFold(asset.Name, "zets.exe") {
-			info.Action, info.link = "Скачать zets.exe", releasesPage+"/download/"+tag+"/"+asset.Name
-			break
+			digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
+			sum, err := hex.DecodeString(digest)
+			if !ok || err != nil || len(sum) != 32 || asset.Size <= 0 || asset.Size > 256<<20 {
+				info.Phase, info.Message = "unavailable", "В релизе отсутствует корректный размер или SHA-256 файла zets.exe."
+				return info, nil
+			}
+			info.Action, info.link = "Обновить и перезапустить", releasesPage+"/download/"+tag+"/"+asset.Name
+			info.digest, info.size = strings.ToLower(digest), asset.Size
+			return info, nil
 		}
 	}
+	info.Phase, info.Message = "unavailable", "Для новой версии пока не опубликован zets.exe."
 	return info, nil
 }
 
 func (w *inboxWindow) checkUpdates() {
-	if w.update.Phase == "checking" {
+	if w.update.Phase == "checking" || w.installing {
 		return
 	}
 	w.update = updateInfo{Current: appVersion, Phase: "checking", Message: "Проверяю релизы на GitHub…"}

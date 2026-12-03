@@ -92,20 +92,32 @@ byId('updates').onclick = () => {
   send('checkUpdates');
 };
 byId('closeUpdate').onclick = () => byId('updateDialog').close();
-byId('release').onclick = () => send('openRelease');
+byId('release').onclick = () => send('installUpdate');
+let downloading = false, canProcess = false;
+function syncActions() {
+  byId('start').disabled = downloading || !canProcess;
+  byId('refresh').disabled = downloading || phase === 'loading' || phase === 'processing';
+  byId('release').disabled = downloading || phase === 'loading' || phase === 'processing';
+  byId('release').title = phase === 'processing' ? 'Обновление можно установить после обработки заявок.' : '';
+}
 
 window.registry = {
   selectTab,
   showUpdate(info) {
     const available = info.Phase === 'available';
+    const receiving = info.Phase === 'downloading';
+    downloading = receiving || info.Phase === 'installing';
     const button = byId('updates');
-    button.textContent = available ? 'Доступна ' + info.Latest : 'Проверить обновления';
+    button.textContent = downloading ? 'Обновление…' : available ? 'Доступна ' + info.Latest : 'Проверить обновления';
     button.classList.toggle('available', available);
     button.title = info.Message;
     byId('installed').textContent = info.Current;
-    byId('updateResult').textContent = info.Message;
+    byId('updateResult').textContent = receiving ? info.Message + ' ' + info.Percent + '%' : info.Message;
+    byId('downloadProgress').hidden = !receiving;
+    byId('downloadProgress').value = info.Percent;
     byId('release').hidden = !available;
     byId('release').textContent = info.Action;
+    syncActions();
   },
   render(state) {
     phase = state.Phase;
@@ -117,8 +129,8 @@ window.registry = {
     byId('updated').textContent = state.Updated || '—';
     byId('message').textContent = state.Status;
     byId('status').dataset.phase = phase;
-    byId('refresh').disabled = phase === 'loading' || phase === 'processing';
-    byId('start').disabled = !state.CanProcess;
+    canProcess = state.CanProcess;
+    syncActions();
     byId('start').querySelector('span').textContent = 'Обработать весь список' + (state.Updated ? ' (' + count + ')' : '');
     filterRows();
   },
