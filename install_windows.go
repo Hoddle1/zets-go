@@ -120,7 +120,7 @@ func startInstaller(ctx context.Context, exe, dir, digest string, pid int) error
 }
 
 func (w *inboxWindow) installUpdate() {
-	if w.installing || w.update.Phase != "available" || w.state.Phase == "processing" || w.state.Phase == "loading" {
+	if w.installing || w.update.Phase != "available" || w.stopRun != nil || w.state.Phase == "loading" {
 		return
 	}
 	info := w.update

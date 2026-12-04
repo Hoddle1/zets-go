@@ -69,6 +69,9 @@ footer { min-height: 60px; padding-block: 10px; border-top: 1px solid var(--line
 #status i { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex: none }
 #status[data-phase="ready"] i, #status[data-phase="done"] i { background: #15845c }
 #status[data-phase="processing"] i, #status[data-phase="loading"] i { background: var(--blue) }
+#status[data-phase="stopping"] i, #status[data-phase="stopped"] i { background: #b7791f }
+#stop:enabled { color: #a32d22; border-color: #e4bbb6 }
+#stop:hover:enabled { background: #fff4f2 }
 #status[data-phase="error"] i { background: #b42318 }
 #start { height: 36px; padding: 0 15px; color: white; border-color: var(--blue); background: var(--blue) }
 #start svg { width: 13px; height: 13px; fill: currentColor }

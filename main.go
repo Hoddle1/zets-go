@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -23,10 +25,16 @@ var cabinets = []cabinet{
 	{"V", "ВО", "https://vo.edu.rosminzdrav.ru/"},
 }
 
-func runDirection(cab cabinet, cycles []cycle, a api, dir string, onBrowserError func(error)) error {
+type processRun struct {
+	ctx            context.Context
+	onReported     func(string)
+	onBrowserError func(error)
+}
+
+func runDirection(cab cabinet, cycles []cycle, a api, dir string, run processRun) error {
 	log.Printf("%s: начинаю обработку, циклов %d", cab.name, len(cycles))
 	started := time.Now()
-	l := launcher.New().Headless(false).Set("start-maximized")
+	l := launcher.New().Context(run.ctx).Headless(false).Set("start-maximized")
 	bundled := filepath.Join(dir, "browser", "chrome.exe")
 	if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
 		l.Bin(bundled)
@@ -46,15 +54,23 @@ func runDirection(cab cabinet, cycles []cycle, a api, dir string, onBrowserError
 	defer browser.Close()
 	p := portal{timeout: a.cfg.timeout(), counts: map[string]int{}}
 	err = rod.Try(func() {
-		p.page = browser.MustPage()
+		page := browser.MustPage()
+		p.page = page.Context(run.ctx)
 		p.login(cab.address, a.cfg)
+		p.page = page
 		for _, c := range cycles {
-			p.process(c, a)
+			p.process(c, a, run)
+			if run.ctx.Err() != nil {
+				return
+			}
 		}
 	})
+	if run.ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)) {
+		return run.ctx.Err()
+	}
 	if err != nil {
 		log.Printf("%s: выполнение остановлено (%s): %v", cab.name, p.action, err)
-		onBrowserError(err)
+		run.onBrowserError(err)
 	}
 	log.Printf("%s: время обработки %s", cab.name, time.Since(started).Round(time.Second))
 	var labels []string
@@ -82,13 +98,16 @@ func groupCycles(cycles []cycle) (map[string][]cycle, error) {
 	return groups, nil
 }
 
-func processGroups(groups map[string][]cycle, a api, dir string, onBrowserError func(error)) error {
+func processGroups(groups map[string][]cycle, a api, dir string, run processRun) error {
 	if a.cfg.Username == "" || a.cfg.Password == "" {
 		return fmt.Errorf("заполните username и password в settings.json")
 	}
 	for _, cab := range cabinets {
+		if err := run.ctx.Err(); err != nil {
+			return err
+		}
 		if rows := groups[cab.prefix]; len(rows) > 0 {
-			if err := runDirection(cab, rows, a, dir, onBrowserError); err != nil {
+			if err := runDirection(cab, rows, a, dir, run); err != nil {
 				return err
 			}
 		}
@@ -118,10 +137,10 @@ func runConsole(checkOnly bool) error {
 		log.Printf("Проверено записей: %d. У всех циклов указан номер с известным префиксом.", len(cycles))
 		return nil
 	}
-	return processGroups(groups, a, dir, func(error) {
+	return processGroups(groups, a, dir, processRun{ctx: context.Background(), onBrowserError: func(error) {
 		fmt.Print("Нажмите Enter, чтобы закрыть браузер…")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
-	})
+	}})
 }
 func main() {
 	log.SetFlags(log.Ltime)

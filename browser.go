@@ -112,7 +112,8 @@ func (p *portal) search(number string) {
 	fill(field, number)
 	field.MustBlur()
 	p.idle()
-	p.submit("only(all(document,'.filter-search-button').filter(visible))")
+	p.element("only(all(document,'.filter-search-button').filter(visible))").MustEval(`() => this.click()`)
+	p.idle()
 }
 
 const registries = "menu(false,'Реестры')"
@@ -203,14 +204,42 @@ func (p *portal) retryMenuClick(expected, registry string, popup bool, caption s
 	}
 	p.wait(expected, registry)
 }
+func (p *portal) switchTab(registry string) {
+	const selected = "workspaceTab(a)?.getAttribute('aria-selected') === 'true'"
+	if !p.page.MustEval(script(selected), registry).Bool() {
+		log.Printf("Переключаюсь на вкладку «%s»", registry)
+		p.click("workspaceTab(a)?.querySelector('.v-captiontext')", registry)
+		p.wait(selected, registry)
+	}
+	p.idle()
+}
+
 func (p *portal) openCycle(c cycle, registry, action string) {
 	if len(c.Numbers) == 0 {
 		panic(fmt.Errorf("у цикла %s нет номеров заявок", c.ID))
 	}
-	p.openRegistry(registry)
+	if !p.page.MustEval(script("Boolean(workspaceTab(a))"), registry).Bool() {
+		p.openRegistry(registry)
+		p.wait("workspaceTab(a)", registry)
+	}
+	p.switchTab(registry)
+	p.wait("table('Номер программы')")
 	p.search(c.Numbers[0])
 	p.click("cycleCell(a,b,c)", c.From, c.To, c.ID)
-	p.click("button(panel('Номер программы'),a)", action)
+	p.idle()
+	p.clickPanelButton(action)
+	header := "Статус заявки"
+	if registry == resultsRegistry {
+		header = "Результат обучения"
+	}
+	p.wait("table(a)", header)
+}
+
+func (p *portal) backToRegistry(registry string) {
+	p.switchTab(registry)
+	p.element("button(only(all(document,'.c-breadcrumbs').filter(visible)),a)", registry).MustEval(`() => this.click()`)
+	p.idle()
+	p.wait("table('Номер программы')")
 }
 
 func (p *portal) count(label string) { p.counts[label]++; log.Print(label) }

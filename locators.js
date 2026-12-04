@@ -23,6 +23,18 @@ function button(root, caption) {
     return only(all(root, '.v-button:not(.v-disabled):not([aria-disabled="true"])')
         .filter(el => visible(el) && text(el.querySelector('.v-button-caption')) === caption));
 }
+// The main tabs are renamed when the cycle detail replaces the list.
+function workspaceTab(registry) {
+    const applications = 'Циклы ПК: заявки';
+    const detail = registry === applications ? 'Заявки на циклы по ДПП ПК' : 'Результаты по слушателям';
+    return only(all(document, '.v-tabsheet-tabs-c-main-tabsheet td[role="tab"]').filter(el => {
+        if (!visible(el)) return false;
+        const caption = text(el.querySelector('.v-captiontext'));
+        if (caption === registry || caption.startsWith(detail)) return true;
+        const shortened = caption.replace(/(?:\.\.\.|…)$/, '').trimEnd();
+        return shortened !== caption && shortened.length > applications.length && registry.startsWith(shortened);
+    }));
+}
 function numberField() {
     const slot = only(all(document, '.conditions-grid > .v-gridlayout-slot')
         .filter(el => visible(el) && all(el, '.v-label').some(label => text(label) === 'Номер заявки')));

@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -70,6 +71,7 @@ type inboxWindow struct {
 	update             updateInfo
 	installing         bool
 	cancelUpdate       context.CancelFunc
+	stopRun            context.CancelFunc
 	closeAfterDownload bool
 	journal            []string
 	groups             map[string][]cycle
@@ -105,7 +107,7 @@ func (w *inboxWindow) post(fn func()) {
 }
 
 func (w *inboxWindow) load() {
-	if w.installing || w.state.Phase == "loading" || w.state.Phase == "processing" {
+	if w.installing || w.state.Phase == "loading" || w.stopRun != nil {
 		return
 	}
 	w.groups = nil
@@ -126,9 +128,8 @@ func (w *inboxWindow) load() {
 				return
 			}
 			w.api, w.dir = a, dir
-			w.state.display(cycles)
+			err = w.setCycles(cycles)
 			log.Printf("Загружено заявок: %d. Записей API: %d.", w.state.Count, len(cycles))
-			groups, err := groupCycles(cycles)
 			if err != nil {
 				log.Print(err)
 				w.status("error", err.Error())
@@ -138,36 +139,86 @@ func (w *inboxWindow) load() {
 				w.status("empty", "API вернул пустой список заявок.")
 				return
 			}
-			w.groups = groups
 			w.state.CanProcess = true
 			w.status("ready", "Список готов к обработке.")
 		})
 	}()
 }
 
+func (w *inboxWindow) setCycles(cycles []cycle) error {
+	w.state.display(cycles)
+	groups, err := groupCycles(cycles)
+	w.groups = groups
+	return err
+}
+
+func (w *inboxWindow) stop() {
+	if w.stopRun == nil || w.state.Phase == "stopping" {
+		return
+	}
+	w.stopRun()
+	w.status("stopping", "Остановка запрошена. Завершаю текущую операцию…")
+}
+
+func (w *inboxWindow) refreshAfterReport(a api, number string) {
+	cycles, refreshErr := a.cycles()
+	w.post(func() {
+		if refreshErr == nil {
+			refreshErr = w.setCycles(cycles)
+		}
+		if refreshErr != nil {
+			w.groups = nil
+			log.Printf("Заявка %s обработана. Ошибка обновления списка: %v", number, refreshErr)
+		}
+		if w.state.Phase == "stopping" {
+			w.emit("render", w.state)
+		} else if refreshErr != nil {
+			w.status("processing", "Обработка продолжается. Не удалось обновить список из API.")
+		} else {
+			w.status("processing", fmt.Sprintf("Заявка %s обработана. В списке %d.", number, w.state.Count))
+		}
+	})
+}
+
 func (w *inboxWindow) process() {
-	if !w.state.CanProcess || len(w.groups) == 0 || w.installing {
+	if !w.state.CanProcess || len(w.groups) == 0 || w.installing || w.stopRun != nil {
 		return
 	}
 	w.state.CanProcess = false
+	ctx, cancel := context.WithCancel(context.Background())
+	w.stopRun = cancel
+	groups, a, dir := w.groups, w.api, w.dir
 	w.status("processing", "Идёт обработка заявок на портале…")
-	w.emit("selectTab", "journal")
+	// Process the original batch while showing the latest list from the API.
 	go func() {
-		err := processGroups(w.groups, w.api, w.dir, func(err error) {
+		defer cancel()
+		err := processGroups(groups, a, dir, processRun{ctx: ctx, onReported: func(number string) {
+			w.refreshAfterReport(a, number)
+		}, onBrowserError: func(err error) {
 			done := make(chan struct{})
 			w.post(func() {
 				walk.MsgBox(w.window, "Обработка остановлена", fmt.Sprintf("%v\r\n\r\nНажмите OK, чтобы закрыть браузер.", err), walk.MsgBoxIconError)
 				close(done)
 			})
 			<-done
-		})
+		}})
 		w.post(func() {
-			if err != nil {
+			w.stopRun = nil
+			w.state.CanProcess = len(w.groups) > 0 && w.state.Count > 0
+			message := "Обработка завершена."
+			phase := "done"
+			if errors.Is(err, context.Canceled) {
+				message, phase = "Обработка остановлена.", "stopped"
+			} else if err != nil {
+				w.state.CanProcess = false
 				log.Print(err)
 				w.status("error", "Обработка остановлена. Подробности в журнале.")
 				return
 			}
-			w.status("done", "Обработка завершена. Обновите список, чтобы получить текущие заявки.")
+			if w.groups == nil {
+				message += " Обновите список из API."
+			}
+			w.status(phase, message)
 		})
 	}()
 }
@@ -214,6 +265,8 @@ func runWindow() error {
 			w.installUpdate()
 		case "refresh":
 			w.load()
+		case "stop":
+			w.stop()
 		case "process":
 			w.process()
 		}
@@ -237,7 +290,7 @@ func runWindow() error {
 			w.cancelUpdate()
 			return
 		}
-		if w.state.Phase == "processing" && walk.MsgBox(w.window, "Закрыть Zets?", "Обработка ещё идёт. Завершить программу?", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+		if w.stopRun != nil && walk.MsgBox(w.window, "Закрыть Zets?", "Обработка ещё идёт. Завершить программу?", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
 			*cancel = true
 			return
 		}

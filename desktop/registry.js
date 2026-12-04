@@ -86,6 +86,7 @@ query.oninput = direction.onchange = applyFilter;
 byId('clear').onclick = () => { query.value = ''; applyFilter(); query.focus(); };
 byId('reset').onclick = () => { direction.value = ''; byId('clear').onclick(); };
 byId('refresh').onclick = () => send('refresh');
+byId('stop').onclick = () => send('stop');
 byId('start').onclick = () => send('process');
 byId('updates').onclick = () => {
   byId('updateDialog').showModal();
@@ -95,10 +96,14 @@ byId('closeUpdate').onclick = () => byId('updateDialog').close();
 byId('release').onclick = () => send('installUpdate');
 let downloading = false, canProcess = false;
 function syncActions() {
+  const running = phase === 'processing' || phase === 'stopping';
+  byId('start').hidden = running;
   byId('start').disabled = downloading || !canProcess;
-  byId('refresh').disabled = downloading || phase === 'loading' || phase === 'processing';
-  byId('release').disabled = downloading || phase === 'loading' || phase === 'processing';
-  byId('release').title = phase === 'processing' ? 'Обновление можно установить после обработки заявок.' : '';
+  byId('stop').hidden = !running;
+  byId('stop').disabled = phase === 'stopping';
+  byId('stop').textContent = phase === 'stopping' ? 'Останавливаем…' : 'Остановить обработку';
+  byId('refresh').disabled = byId('release').disabled = downloading || phase === 'loading' || running;
+  byId('release').title = running ? 'Обновление можно установить после обработки заявок.' : '';
 }
 
 window.registry = {
@@ -121,8 +126,11 @@ window.registry = {
   },
   render(state) {
     phase = state.Phase;
+    const previous = all[selected];
     all = state.Rows || [];
-    if (phase === 'loading') selected = null;
+    const index = previous && phase !== 'loading'
+      ? all.findIndex(row => row.every((value, i) => value === previous[i])) : -1;
+    selected = index < 0 ? null : index;
     const count = state.Updated ? state.Count : '—';
     byId('total').textContent = byId('tabCount').textContent = count;
     byId('records').textContent = state.Updated ? state.Records : '—';
