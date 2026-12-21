@@ -74,6 +74,26 @@ function dialog(title) {
         return norm(name) === title;
     }));
 }
+// A tray notification can disappear before Vaadin finishes its request.
+function watchLicenseNotice(number) {
+    const selector = '.v-Notification[role="alert"] .v-Notification-description';
+    const existing = new Set(all(document, selector).filter(visible));
+    const message = 'На текущий момент сведений о наличии у образовательной организации данного вида лицензии по специальности ДПО не найдено. Наличие сведений о лицензии является обязательным условием для подтверждения заявки:';
+    const observer = new MutationObserver(() => {
+        for (const el of all(document, selector)) {
+            if (existing.has(el) || !visible(el) || !text(el).startsWith(message)) continue;
+            const numbers = all(el, 'b');
+            if (numbers.length === 1 && text(numbers[0]) === number) {
+                window.zetsLicenseNotice.matched = true;
+                observer.disconnect();
+                return;
+            }
+        }
+    });
+    window.zetsLicenseNotice = {observer, matched: false};
+    observer.observe(document.body, {subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: ['style', 'class']});
+}
 function loginError() {
     if (!visible(document.querySelector('#loginForm'))) return '';
     return all(document,'#errorUsername,#errorPassword,#toastContainer').filter(visible).map(text).find(Boolean) || '';

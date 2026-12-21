@@ -23,7 +23,15 @@ func eligible(s string) bool {
 	return s == "сформирована специалистом" || s == "одобрена работодателем"
 }
 
-func (p *portal) application(number string) bool {
+type applicationOutcome int
+
+const (
+	applicationSkipped applicationOutcome = iota
+	applicationConfirmed
+	applicationNoLicense
+)
+
+func (p *portal) application(number string) applicationOutcome {
 	p.search(number)
 
 	status := normalize(p.element(applicationCell, number, "Статус заявки").MustText())
@@ -49,18 +57,23 @@ func (p *portal) application(number string) bool {
 	// Проверяем текущий статус
 	if status == confirmedStatus {
 		p.count("Заявки: уже подтверждены")
-		return true
+		return applicationConfirmed
 	}
 
 	if !eligible(status) {
 		p.count("Заявки: пропущены по статусу")
-		return false
+		return applicationSkipped
 	}
 
 	// Нажимаем кнопку «Подтвердить заявки»
 	log.Print("Нажимаю «Подтвердить заявки»")
 
 	p.wait(confirm)
+	p.page.MustEval(script("watchLicenseNotice(a)"), number)
+	defer p.page.Eval(`() => {
+		window.zetsLicenseNotice?.observer.disconnect();
+		delete window.zetsLicenseNotice;
+	}`)
 	p.page.MustEval(script("(" + confirm + ").click()"))
 	p.idle()
 
@@ -68,10 +81,13 @@ func (p *portal) application(number string) bool {
 	log.Print("Ожидаю окно подтверждения")
 
 	p.wait(
-		"JSON.stringify(all(dialog(a),'.v-label b').map(text)) === JSON.stringify(['ВНИМАНИЕ!','1',b])",
+		"window.zetsLicenseNotice.matched || JSON.stringify(all(dialog(a),'.v-label b').map(text)) === JSON.stringify(['ВНИМАНИЕ!','1',b])",
 		applicationDialog,
 		number,
 	)
+	if p.page.MustEval("() => window.zetsLicenseNotice.matched").Bool() {
+		return applicationNoLicense
+	}
 
 	// Ищем кнопку «Да» внутри нужного окна
 	const yesButton = `Array.from(dialog(a)?.querySelectorAll('.v-button') || [])
@@ -98,10 +114,13 @@ func (p *portal) application(number string) bool {
 
 	// Ожидаем изменения статуса заявки
 	p.wait(
-		"text(cell('Статус заявки',a,'Статус заявки')) && text(cell('Статус заявки',a,'Статус заявки')).toLowerCase() !== b",
+		"window.zetsLicenseNotice.matched || text(cell('Статус заявки',a,'Статус заявки')) && text(cell('Статус заявки',a,'Статус заявки')).toLowerCase() !== b",
 		number,
 		status,
 	)
+	if p.page.MustEval("() => window.zetsLicenseNotice.matched").Bool() {
+		return applicationNoLicense
+	}
 
 	status = normalize(p.element(applicationCell, number, "Статус заявки").MustText())
 
@@ -116,7 +135,7 @@ func (p *portal) application(number string) bool {
 
 	if status == confirmedStatus {
 		p.count("Заявки: подтверждены сейчас")
-		return true
+		return applicationConfirmed
 	}
 
 	log.Printf(
@@ -125,7 +144,7 @@ func (p *portal) application(number string) bool {
 		status,
 	)
 
-	return false
+	return applicationSkipped
 }
 
 var marks = []struct{ caption, value string }{
@@ -214,7 +233,20 @@ func (p *portal) process(c cycle, a api, run processRun) {
 		}
 		log.Printf("Заявка %d/%d: %s", i+1, len(c.Numbers), number)
 		p.switchTab(applicationsRegistry)
-		if !p.application(number) {
+		switch p.application(number) {
+		case applicationSkipped:
+			continue
+		case applicationNoLicense:
+			log.Printf("Пропускаю заявку %s. Портал не нашёл сведения о лицензии ДПО.", number)
+			if err := a.reportNoLicense(number); err != nil {
+				log.Printf("Не удалось передать в API отсутствие лицензии для заявки %s: %v", number, err)
+				p.count("Лицензии: ошибки отправки в API")
+				continue
+			}
+			p.count("Лицензии: отметка подтверждена API")
+			if run.onReported != nil {
+				run.onReported(number)
+			}
 			continue
 		}
 		if resultsOpened {

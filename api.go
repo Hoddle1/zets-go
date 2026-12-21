@@ -10,58 +10,76 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
 type settings struct {
-	Username   string `json:"username"`
-	Password   string `json:"password"`
-	AppsURL    string `json:"apps_api_url"`
-	ResultsURL string `json:"zets_api_url"`
-	Login      string `json:"apps_api_login"`
-	APIKey     string `json:"apps_api_password"`
-	TimeoutMS  int64  `json:"timeout_ms"`
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	AppsURL      string `json:"apps_api_url"`
+	ResultsURL   string `json:"zets_api_url"`
+	NoLicenseURL string `json:"no_license_api_url"`
+	Login        string `json:"apps_api_login"`
+	APIKey       string `json:"apps_api_password"`
+	TimeoutMS    int64  `json:"timeout_ms"`
 }
 
 var embeddedSettings []byte
 
 func loadSettings() (settings, string, error) {
-	cfg := settings{TimeoutMS: 300000, AppsURL: "https://univerprof.com/ru/api/tasks/getAppsForZets/", ResultsURL: "https://univerprof.com/ru/api/application/put_zets/"}
+	cfg := settings{
+		TimeoutMS:    300000,
+		AppsURL:      "https://univerprof.com/ru/api/tasks/getAppsForZets/",
+		ResultsURL:   "https://univerprof.com/ru/api/application/put_zets/",
+		NoLicenseURL: "https://univerprof.com/ru/api/tasks/set_no_license_for_zets/",
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return cfg, "", err
 	}
 	dir := filepath.Dir(exe)
 	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
-	fromBundle := os.IsNotExist(err) && len(embeddedSettings) > 0
-	if fromBundle {
+	source := "settings.json рядом с программой"
+	fromCache := false
+	if os.IsNotExist(err) && len(embeddedSettings) > 0 {
+		source = "встроены в EXE"
 		data, err = embeddedSettings, nil
 	} else if os.IsNotExist(err) {
 		// Keep the project working directory fallback for go run and GoLand.
 		data, err = os.ReadFile("settings.json")
 		if err == nil {
 			dir = "."
+			source = "settings.json в рабочей папке"
 		} else if os.IsNotExist(err) {
+			fromCache = true
+			source = "защищённая копия в профиле Windows"
 			data, err = savedSettings()
 			if os.IsNotExist(err) {
-				err = fmt.Errorf("настройки ещё не заданы. Запустите персональную сборку Zets или поместите settings.json рядом с программой")
+				return cfg, dir, fmt.Errorf("на этом компьютере настройки ещё не заданы. Распакуйте персональный архив для первого запуска и запустите Зеты.exe под своей учётной записью Windows")
 			}
 		}
 	}
 	if err != nil {
-		return cfg, dir, err
+		return cfg, dir, fmt.Errorf("не удалось прочитать настройки (%s): %w", source, err)
 	}
-	err = json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &cfg)
-	if err == nil && cfg.timeout() <= 0 {
-		err = fmt.Errorf("timeout_ms должен быть положительным")
+	if err = json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &cfg); err != nil {
+		return cfg, dir, fmt.Errorf("ошибка формата настроек (%s): %w", source, err)
 	}
-	if err == nil && fromBundle {
+	if cfg.timeout() <= 0 {
+		return cfg, dir, fmt.Errorf("настройки (%s): timeout_ms должен быть положительным", source)
+	}
+	if cfg.Login == "" || cfg.APIKey == "" {
+		return cfg, dir, fmt.Errorf("настройки (%s): отсутствуют учётные данные API", source)
+	}
+	log.Printf("Настройки загружены (%s).", source)
+	if !fromCache {
 		if saveErr := rememberSettings(data); saveErr != nil {
-			log.Printf("Встроенные настройки загружены. Не удалось сохранить их для будущих обновлений: %v", saveErr)
+			log.Printf("Не удалось сохранить настройки для будущих обновлений: %v", saveErr)
 		}
 	}
-	return cfg, dir, err
+	return cfg, dir, nil
 }
 
 func (s settings) timeout() time.Duration { return time.Duration(s.TimeoutMS) * time.Millisecond }
@@ -109,8 +127,15 @@ func (a api) cycles() ([]cycle, error) {
 	var response struct {
 		Items []map[string]json.RawMessage `json:"items"`
 	}
-	if err = json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &response); err != nil {
-		return nil, err
+	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	// PHP returns [] when the query finds no applications.
+	if len(data) > 0 && data[0] == '[' {
+		err = json.Unmarshal(data, &response.Items)
+	} else {
+		err = json.Unmarshal(data, &response)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("не удалось разобрать список заявок из API: %w", err)
 	}
 	if response.Items == nil {
 		return nil, fmt.Errorf("в ответе API отсутствует список items")
@@ -154,6 +179,36 @@ func truthy(v any) bool {
 		return len(x) > 0
 	}
 	return true
+}
+
+func (a api) reportNoLicense(number string) error {
+	address, err := url.Parse(a.cfg.NoLicenseURL)
+	if err != nil {
+		return err
+	}
+	q := address.Query()
+	q.Set("application_numbers", number)
+	address.RawQuery = q.Encode()
+	body, err := a.request(http.MethodPost, address.String())
+	if err != nil {
+		return err
+	}
+	var response struct {
+		Success    bool     `json:"success"`
+		Processed  []string `json:"processed"`
+		AlreadySet []string `json:"already_set"`
+		NotFound   []string `json:"not_found"`
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf}), &response); err != nil {
+		return fmt.Errorf("неверный ответ API лицензий: %w", err)
+	}
+	if slices.Contains(response.NotFound, number) {
+		return fmt.Errorf("API не нашёл заявку %s", number)
+	}
+	if !response.Success || !(slices.Contains(response.Processed, number) || slices.Contains(response.AlreadySet, number)) {
+		return fmt.Errorf("API не подтвердил отметку об отсутствии лицензии для заявки %s", number)
+	}
+	return nil
 }
 
 func (a api) report(number string) error {

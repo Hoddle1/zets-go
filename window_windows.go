@@ -124,7 +124,7 @@ func (w *inboxWindow) load() {
 		w.post(func() {
 			if err != nil {
 				log.Printf("Ошибка загрузки: %v", err)
-				w.status("error", "Не удалось загрузить список. Подробности в журнале. Нажмите «Обновить список», чтобы повторить.")
+				w.status("error", "Не удалось загрузить заявки: "+err.Error())
 				return
 			}
 			w.api, w.dir = a, dir

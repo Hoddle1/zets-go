@@ -76,6 +76,25 @@ function ask(title,markup,fn){
     modal.innerHTML='<div role="dialog" aria-label="'+title+'"><div class="v-label">'+markup+'</div></div>';
     button('Да',()=>rpc(()=>{modal.replaceChildren();fn();draw()}),modal.firstChild);
 }
+function licenseWarning(n) {
+    const notice = document.createElement('div');
+    notice.className = 'v-Notification tray v-Notification-tray';
+    notice.setAttribute('role', 'alert');
+    notice.innerHTML = '<h1 class="v-Notification-caption">Внимание! Вы не можете подтвердить заявки</h1>' +
+        '<p class="v-Notification-description">На текущий момент сведений о наличии у образовательной организации данного вида лицензии по специальности ДПО не найдено. Наличие сведений о лицензии является обязательным условием для подтверждения заявки: <br><b>'+n+'</b>.</p>';
+    document.body.append(notice);
+    setTimeout(() => notice.remove(), 60);
+}
+function confirmApplication() {
+    if (number === 'NMOS-001-2026') {
+        licenseWarning(number);
+        return;
+    }
+    ask('Соглашение на подтверждение заявок', '<b>ВНИМАНИЕ!</b><b>1</b><b>'+(confirmationNumber||number)+'</b>', () => {
+        if (number === 'NMOS-002-2026') licenseWarning(number);
+        else confirmed.add(number);
+    });
+}
 function draw(){
     drawTabs();
     if (!savedByNumber.has(number)) savedByNumber.set(number,{});
@@ -96,7 +115,7 @@ function draw(){
     if(!detail) button(registry===app?'Просмотр заявок на циклы':'Внести результаты',()=>{detail=true;draw()},actions);
     else{
         button(registry,()=>{detail=false;draw()},crumbs);
-        if(registry===app) button('Подтвердить заявки',()=>ask('Соглашение на подтверждение заявок','<b>ВНИМАНИЕ!</b><b>1</b><b>'+(confirmationNumber||number)+'</b>',()=>confirmed.add(number)),actions);
+        if(registry===app) button('Подтвердить заявки',confirmApplication,actions);
         else{
             button('Сохранить',()=>rpc(()=>{
                 saved.result=panel.querySelector('.v-filterselect-input').value;

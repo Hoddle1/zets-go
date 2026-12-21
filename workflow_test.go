@@ -107,12 +107,57 @@ func TestPortalCycle(t *testing.T) {
 	if reports.Load() != 4 || p.counts["Заявки: подтверждены сейчас"] != 2 || p.counts["Результаты: подтверждены сейчас"] != 2 || p.counts["Результаты: уже подтверждены"] != 2 {
 		t.Fatalf("PUT: %d, итоги: %v", reports.Load(), p.counts)
 	}
+	t.Run("нет лицензии до и после согласия", func(t *testing.T) {
+		p := portal{page: browser.MustPage(), timeout: 5 * time.Second, counts: map[string]int{}}
+		defer p.page.MustClose()
+		p.login(server.URL, cfg)
+		licenseAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := r.URL.Query().Get("application_numbers")
+			if r.Method != "POST" || r.Header.Get("Authorization-Login") != "test" || r.Header.Get("Authorization-Password") != "test" {
+				t.Error("неверный метод или авторизация")
+			}
+			record("license " + n)
+			switch n {
+			case "NMOS-001-2026":
+				fmt.Fprint(w, `{"success":true,"processed":["NMOS-001-2026"]}`)
+			case "NMOS-002-2026":
+				fmt.Fprint(w, `{"success":true,"already_set":["NMOS-002-2026"]}`)
+			default:
+				t.Errorf("лишний запрос по заявке %q", n)
+				http.Error(w, "number", 400)
+			}
+		}))
+		defer licenseAPI.Close()
+		local := cfg
+		local.NoLicenseURL = licenseAPI.URL
+		batch := cycles[0]
+		batch.Numbers = []string{"NMOS-001-2026", "NMOS-002-2026", "42"}
+		p.page.MustEval(`() => {
+			const original = confirmApplication;
+			confirmApplication = () => {
+				if (number === '42') licenseWarning('NMOS-002-2026');
+				original();
+			};
+		}`)
+		p.process(batch, newAPI(local), processRun{ctx: context.Background(), onReported: func(n string) { record("refresh " + n) }})
+		mu.Lock()
+		defer mu.Unlock()
+		expected := []string{
+			"app NMOS-001-2026", "license NMOS-001-2026", "refresh NMOS-001-2026",
+			"app NMOS-002-2026", "license NMOS-002-2026", "refresh NMOS-002-2026",
+			"app 42", "put 42", "refresh 42",
+		}
+		if !slices.Equal(events[len(want):], expected) {
+			t.Fatalf("порядок запросов %v", events[len(want):])
+		}
+	})
 	t.Run("чужой номер в диалоге", func(t *testing.T) {
+		before := reports.Load()
 		p.page.MustEval("() => { confirmed.delete('42'); confirmationNumber = '99'; }")
 		p.openCycle(cycles[0], applicationsRegistry, "Просмотр заявок на циклы")
 		p.timeout = 1500 * time.Millisecond
 		err := rod.Try(func() { p.application("42") })
-		if err == nil || !p.page.MustEval(script("Boolean(dialog(a)) && !confirmed.has('42')"), applicationDialog).Bool() || reports.Load() != 4 {
+		if err == nil || !p.page.MustEval(script("Boolean(dialog(a)) && !confirmed.has('42')"), applicationDialog).Bool() || reports.Load() != before {
 			t.Fatal("обработка должна остановиться на открытом диалоге без изменения заявки")
 		}
 	})
@@ -191,4 +236,23 @@ func TestPortalCycle(t *testing.T) {
 		}
 	})
 
+}
+
+func TestNoLicenseRequiresAcknowledgement(t *testing.T) {
+	for _, body := range []string{
+		`{"success":true,"not_found":["42"]}`,
+		`{"success":false,"processed":["42"]}`,
+		`{"success":true,"already_set":["43"]}`,
+		`{"success":true}`, "invalid",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, body)
+		}))
+		a := newAPI(settings{NoLicenseURL: server.URL, Login: "test", APIKey: "test"})
+		err := a.reportNoLicense("42")
+		server.Close()
+		if err == nil {
+			t.Errorf("ответ ошибочно принят: %s", body)
+		}
+	}
 }
